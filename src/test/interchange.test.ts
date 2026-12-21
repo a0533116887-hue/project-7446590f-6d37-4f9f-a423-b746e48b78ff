@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
 import { ChunkStore } from "../game/chunkStore";
 import { along, besideRamp, railOffset } from "../game/highway";
-import { collideReal, nearestRoad, REAL_MAPS } from "../game/realMap";
+import { collideReal, LEVEL_GAP, nearestRoad, REAL_MAPS } from "../game/realMap";
 import { highwayStage, ROADS } from "../game/routes";
 import type { Ramp, RoadChunk } from "../game/chunks";
 
@@ -73,6 +73,44 @@ describe("Givat Shmuel interchange: from Kahnaman street onto Route 4", () => {
     expect(r.car.y).toBe(0);
     expect(sideOfRoad(r.car)).toBeGreaterThan(2);
     expect(sideOfRoad(r.car)).toBeLessThan(railOffset(3) + 2);
+  });
+  it("leaves Kahnaman street for the ramp with no step in the road, in any part of the lane", () => {
+    // Rounded through the fork the way a car turns, then driven 10 cm at a time on the centre line and to either side of it.
+    const pieces = chain("עלייה לכביש 4 צפון");
+    let line: [number, number][] = [...pieces[0]!.pts.slice(-4), ...pieces[1]!.pts.slice(1, 8)].map((p) => [p[0], p[1]]);
+    for (let round = 0; round < 3; round++) line = [line[0]!, ...line.slice(1).flatMap((b, i): [number, number][] => {
+      const a = line[i]!;
+      return [[a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25], [a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]];
+    }), line.at(-1)!];
+    for (const side of [0, -1.5, 1.5]) {
+      const car = { x: line[0]![0], z: line[0]![1], y: 0 };
+      let jump = 0, hits = 0;
+      for (let i = 1; i < line.length; i++) {
+        const a = line[i - 1]!, b = line[i]!, len = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.ceil(len / 0.1);
+        for (let k = 1; k <= n; k++) {
+          const was = car.y;
+          car.x = a[0] + ((b[0] - a[0]) * k) / n - ((b[1] - a[1]) / len) * side; car.z = a[1] + ((b[1] - a[1]) * k) / n + ((b[0] - a[0]) / len) * side;
+          if (collideReal(car, store.segments)) hits++;
+          if (i > 1 || k > 1) jump = Math.max(jump, Math.abs(car.y - was));
+        }
+      }
+      expect(hits).toBe(0);
+      expect(jump).toBeLessThan(0.03); // the old step was 0.17 m; a 9% climb is 0.009 m per 10 cm
+      expect(car.y).toBeGreaterThan(1.5); // and it is really on the way up by the end
+    }
+  });
+  it("keeps the ramp level until it has left the street, then climbs no steeper than 10%", () => {
+    const ramp = chain("עלייה לכביש 4 צפון")[1]!, others = store.ramps.filter((r) => r !== ramp && r.drive);
+    let steepest = 0, level = 0;
+    for (let i = 1; i < ramp.pts.length; i++) {
+      const a = ramp.pts[i - 1]!, b = ramp.pts[i]!, y = b[2] ?? 0;
+      steepest = Math.max(steepest, Math.abs(y - (a[2] ?? 0)) / Math.hypot(b[0] - a[0], b[1] - a[1]));
+      // Still within reach of a ground-level road beside it: it must be at ground level itself.
+      const touching = others.some((o) => o.pts.some((q) => (q[2] ?? 0) < 2 && Math.hypot(q[0] - b[0], q[1] - b[1]) < (o.w + ramp.w) / 2));
+      if (touching && y < LEVEL_GAP) { expect(y).toBe(0); level++; }
+    }
+    expect(level).toBeGreaterThan(0);
+    expect(steepest).toBeLessThan(0.1);
   });
   it("stays on the ground and merges southbound", () => {
     const pieces = chain("עלייה לכביש 4 דרום"), r = drive(pieces);
