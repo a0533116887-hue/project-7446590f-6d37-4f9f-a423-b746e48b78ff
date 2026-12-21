@@ -1,0 +1,107 @@
+import { readFileSync } from "node:fs";
+import { beforeAll, describe, expect, it } from "vitest";
+import { ChunkStore } from "../game/chunkStore";
+import { along, besideRamp, railOffset } from "../game/highway";
+import { collideReal, nearestRoad, REAL_MAPS } from "../game/realMap";
+import { highwayStage, ROADS } from "../game/routes";
+import type { Ramp, RoadChunk } from "../game/chunks";
+
+const road = ROADS["4"];
+const store = new ChunkStore(road, async (_r, id) => JSON.parse(readFileSync(`public/roads/4/${id}.json`, "utf8")) as RoadChunk, REAL_MAPS["bnei-brak"].segments);
+const STREET = "הרב כהנמן";
+const STEP = 0.25; // metres of height the car may gain in half a metre: more would feel like a kerb
+
+/** The ramp pieces from the city street to the carriageway, joined end to start. */
+function chain(name: string): Ramp[] {
+  const out = [store.ramps.find((r) => r.name === STREET)!];
+  for (;;) {
+    const end = out.at(-1)!.pts.at(-1)!;
+    const next = store.ramps.find((r) => r.name === name && !out.includes(r) && r.pts[0]![0] === end[0] && r.pts[0]![1] === end[1]);
+    if (!next) return out;
+    out.push(next);
+  }
+}
+
+/** Drives the centre line of the pieces in half-metre steps, the way the game moves the car. */
+function drive(pieces: Ramp[]) {
+  const car = { x: pieces[0]!.pts[0]![0], z: pieces[0]!.pts[0]![1], y: 0 };
+  let hits = 0, step = 0, top = 0;
+  for (const piece of pieces) for (let i = 1; i < piece.pts.length; i++) {
+    const a = piece.pts[i - 1]!, b = piece.pts[i]!, n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.5);
+    for (let k = 1; k <= n; k++) {
+      const was = car.y;
+      car.x = a[0] + ((b[0] - a[0]) * k) / n; car.z = a[1] + ((b[1] - a[1]) * k) / n;
+      if (collideReal(car, store.segments)) hits++;
+      step = Math.max(step, Math.abs(car.y - was)); top = Math.max(top, car.y);
+    }
+  }
+  return { car, hits, step, top };
+}
+
+/** Metres to the right of the road's direction (the data runs south to north): positive is the northbound side. */
+function sideOfRoad(p: { x: number; z: number }) {
+  let best = { dist: Infinity, side: 0 };
+  for (const c of store.loaded.values()) for (let i = 1; i < c.pts.length; i++) {
+    const a = c.pts[i - 1]!, b = c.pts[i]!, dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz);
+    const t = Math.max(0, Math.min(1, ((p.x - a[0]) * dx + (p.z - a[1]) * dz) / (len * len)));
+    const dist = Math.hypot(p.x - a[0] - dx * t, p.z - a[1] - dz * t);
+    if (dist < best.dist) best = { dist, side: ((p.x - a[0]) * -dz + (p.z - a[1]) * dx) / len };
+  }
+  return best.side;
+}
+
+beforeAll(async () => {
+  store.update(highwayStage("city-north").start);
+  await new Promise((r) => setTimeout(r, 30));
+});
+
+describe("Givat Shmuel interchange: from Kahnaman street onto Route 4", () => {
+  it("names the drive after the real interchange, not Geha", () => {
+    expect(highwayStage("north").name).toContain("גבעת שמואל");
+    expect(highwayStage("north").name).not.toContain("גהה");
+  });
+  it("starts on Kahnaman street itself and leads to the ramps", () => {
+    const stage = highwayStage("city-north"), first = chain("עלייה לכביש 4 צפון")[0]!.pts[0]!;
+    expect(nearestRoad(stage.start, REAL_MAPS["bnei-brak"].segments).name).toBe(STREET);
+    expect(stage.checkpoints.some((c) => Math.hypot(c.x - first[0], c.z - first[1]) < 40)).toBe(true);
+  });
+  it("climbs over the road on the bridge and merges northbound without a wall or a drop", () => {
+    const r = drive(chain("עלייה לכביש 4 צפון"));
+    expect(r.hits).toBe(0);
+    expect(r.step).toBeLessThan(STEP);
+    expect(r.top).toBeGreaterThan(5);
+    expect(r.car.y).toBe(0);
+    expect(sideOfRoad(r.car)).toBeGreaterThan(2);
+    expect(sideOfRoad(r.car)).toBeLessThan(railOffset(3) + 2);
+  });
+  it("stays on the ground and merges southbound", () => {
+    const pieces = chain("עלייה לכביש 4 דרום"), r = drive(pieces);
+    expect(r.hits).toBe(0);
+    expect(r.top).toBe(0);
+    expect(sideOfRoad(r.car)).toBeLessThan(-2);
+    // The end of the ramp overlaps the outer lane, so the car can move over without leaving the asphalt.
+    expect(sideOfRoad(r.car)).toBeGreaterThan(-railOffset(3) - pieces.at(-1)!.w / 2);
+  });
+  it("leaves the guardrail open where each ramp joins the road", () => {
+    for (const name of ["עלייה לכביש 4 צפון", "עלייה לכביש 4 דרום"]) {
+      const end = chain(name).at(-1)!.pts.at(-1)!;
+      expect(besideRamp(end[0], end[1], store.ramps)).toBe(true);
+    }
+  });
+  it("keeps a car on the road below at ground level under the bridge", () => {
+    const bridge = chain("עלייה לכביש 4 צפון")[1]!, top = bridge.pts.reduce((a, b) => (Math.abs(sideOfRoad({ x: b[0], z: b[1] }) - 7) < Math.abs(sideOfRoad({ x: a[0], z: a[1] }) - 7) ? b : a));
+    const below = { x: top[0], z: top[1], y: 0 }, above = { x: top[0], z: top[1], y: top[2] ?? 0 };
+    collideReal(below, store.segments); collideReal(above, store.segments);
+    expect(below.y).toBe(0);
+    expect(above.y).toBeGreaterThan(5);
+  });
+  it("does not lift a car in the outer lane onto the ramp that comes down beside it", () => {
+    let lifted = 0;
+    for (const c of store.loaded.values()) for (const side of [1, -1]) for (const f of along(c.pts, 2, 0)) {
+      const car = { x: f.x + f.nx * 12.5 * side, z: f.z + f.nz * 12.5 * side, y: 0 };
+      collideReal(car, store.segments);
+      lifted = Math.max(lifted, car.y);
+    }
+    expect(lifted).toBeLessThan(STEP);
+  });
+});
