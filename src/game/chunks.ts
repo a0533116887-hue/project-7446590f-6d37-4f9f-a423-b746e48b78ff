@@ -17,6 +17,10 @@ export type RampPoint = [x: number, z: number, y?: number];
 export interface Ramp {
   name: string;
   w: number;
+  /** Per-point asphalt width for a taper; omitted on constant-width ramps. */
+  widths?: number[];
+  /** Acceleration lane: open inner edge and continuous outer edge. */
+  merge?: boolean;
   drive: boolean;
   pts: RampPoint[];
   /** 1 where the piece stands clear of the carriageway and of other ramps, so it has its own edges. */

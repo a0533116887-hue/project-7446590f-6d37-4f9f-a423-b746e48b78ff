@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { ChunkStore } from "./chunkStore";
 import { halfWidth, type Ramp, type RoadChunk } from "./chunks";
-import { along, besideRamp, frames, laneMarkings, LAMP_SPACING, POST_SPACING, railOffset, WALL_HALF, type Frame } from "./highway";
+import { along, besideRamp, frames, laneMarkings, LAMP_SPACING, POST_SPACING, railOffset, rampWidth, WALL_HALF, type Frame } from "./highway";
 
 const WHITE = new THREE.Color("#e9e9e4"), YELLOW = new THREE.Color("#e2b21c"), CONCRETE = new THREE.Color("#b9b6ae"), STEEL = new THREE.Color("#9aa0a6");
 const LINE = 0.15; // painted line width
@@ -43,11 +43,20 @@ class Builder {
 
 const mix = (a: Frame, b: Frame, t: number): Frame => ({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t, nx: a.nx + (b.nx - a.nx) * t, nz: a.nz + (b.nz - a.nz) * t });
 
-function markings(line: Frame[], lanes: number) {
+function markings(line: Frame[], lanes: number, ramps: Ramp[]) {
   const b = new Builder(), y = 0.035;
   for (const side of [1, -1]) for (const m of laneMarkings(lanes)) {
     const strip: Profile = [[(m.offset - LINE / 2) * side, y], [(m.offset + LINE / 2) * side, y]];
-    if (m.kind !== "dashed") { b.sweep(line, strip, m.kind === "yellow" ? YELLOW : WHITE); continue; }
+    if (m.kind === "solid") {
+      line.slice(1).forEach((to, i) => {
+        const from = line[i]!, mid = mix(from, to, 0.5);
+        const merging = besideRamp(mid.x + mid.nx * m.offset * side, mid.z + mid.nz * m.offset * side, ramps.filter((r) => r.merge));
+        if (merging) for (const t of [0.05, 0.55]) b.sweep([mix(from, to, t), mix(from, to, t + 0.15)], strip, WHITE);
+        else b.sweep([from, to], strip, WHITE);
+      });
+      continue;
+    }
+    if (m.kind !== "dashed") { b.sweep(line, strip, YELLOW); continue; }
     // Two 3 m dashes in every 20 m between road points.
     line.slice(1).forEach((to, i) => { for (const t of [0.05, 0.55]) b.sweep([mix(line[i]!, to, t), mix(line[i]!, to, t + 0.15)], strip, WHITE); });
   }
@@ -78,12 +87,17 @@ function rampGeometry(ramps: Ramp[]) {
   const posts: { x: number; z: number; heading: number }[] = [];
   for (const r of ramps) {
     const f = frames(r.pts), h = r.w / 2;
-    road.sweep(f, [[-h, 0.04], [h, 0.04]], WHITE);
+    road.sweep(f, (i) => [[-rampWidth(r, i) / 2, 0.04], [rampWidth(r, i) / 2, 0.04]], WHITE);
     // Under a raised stretch: a deck on a bridge, a filled embankment on the way up to it.
     const under = (i: number) => (r.span[i] ? -DECK : -(f[i]?.y ?? 0));
-    solid.sweep(f, (i) => [[-h, 0.03], [-h, under(i)], [h, under(i)], [h, 0.03]], CONCRETE);
+    solid.sweep(f, (i) => { const w = rampWidth(r, i) / 2; return [[-w, 0.03], [-w, under(i)], [w, under(i)], [w, 0.03]]; }, CONCRETE);
     for (let i = 1; i < f.length; i++) {
       const a = f[i - 1]!, b = f[i]!, pair = [a, b];
+      if (r.merge) {
+        // Data follows southbound travel: its right edge is the outside of the highway.
+        lines.sweep(pair, (k) => { const edge = rampWidth(r, i - 1 + k) / 2 - 0.15; return [[edge - LINE / 2, 0.06], [edge + LINE / 2, 0.06]]; }, WHITE);
+        continue;
+      }
       if (r.drive && !(r.free[i - 1] && r.free[i])) continue; // merging with the road or another ramp: no edges
       const raised = !r.drive || a.y > 0.3 || b.y > 0.3;
       for (const side of [1, -1]) {
@@ -147,7 +161,7 @@ function ChunkMesh({ chunk, lanes }: { chunk: RoadChunk; lanes: number }) {
   const g = useMemo(() => {
     const line = frames(chunk.pts), r = railOffset(lanes), ramps = chunk.ramps ?? [];
     return {
-      asphalt: ribbon(line, halfWidth(lanes), 0.02), lines: markings(line, lanes), barriers: barriers(chunk, lanes),
+      asphalt: ribbon(line, halfWidth(lanes), 0.02), lines: markings(line, lanes, ramps), barriers: barriers(chunk, lanes),
       lamps: along(chunk.pts, LAMP_SPACING),
       posts: along(chunk.pts, POST_SPACING).flatMap((p) => [1, -1].map((s) => ({ x: p.x + p.nx * r * s, z: p.z + p.nz * r * s, heading: p.heading })))
         .filter((p) => !besideRamp(p.x, p.z, ramps)),

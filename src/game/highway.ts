@@ -47,13 +47,16 @@ export const RAMP_LIMIT = 60; // km/h on interchange ramps
 /** The same ramp piece is stored with every chunk it runs beside; this tells the copies apart from other pieces. */
 export const rampKey = (r: Ramp) => `${r.pts[0]?.join()}|${r.pts.at(-1)?.join()}|${r.pts.length}`;
 
+export const rampWidth = (r: Ramp, i: number) => r.widths?.[i] ?? r.w;
+
 /** Collision strip of a drivable ramp, with the height of each end so a bridge and the road under it stay apart. */
 export function rampSegments(r: Ramp): Segment[] {
   if (!r.drive) return [];
   const half = Math.max(1.5, r.w / 2 - CAR_HALF);
   return r.pts.slice(1).map((b, i) => {
     const a = r.pts[i]!;
-    return { ax: a[0], az: a[1], bx: b[0], bz: b[1], half, name: r.name, ay: a[2] ?? 0, by: b[2] ?? 0, limit: RAMP_LIMIT };
+    const width = Math.min(rampWidth(r, i), rampWidth(r, i + 1));
+    return { ax: a[0], az: a[1], bx: b[0], bz: b[1], half: r.widths ? Math.max(0.5, width / 2 - CAR_HALF) : half, name: r.name, ay: a[2] ?? 0, by: b[2] ?? 0, limit: RAMP_LIMIT };
   });
 }
 
@@ -66,7 +69,8 @@ export function besideRamp(x: number, z: number, ramps: Ramp[]): boolean {
       if ((r.free[i - 1] && r.free[i]) || (a[2] ?? 0) > 1 || (b[2] ?? 0) > 1) continue;
       const dx = b[0] - a[0], dz = b[1] - a[1];
       const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1)));
-      if (Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t) < r.w / 2 + 0.6) return true;
+      const width = rampWidth(r, i - 1) + (rampWidth(r, i) - rampWidth(r, i - 1)) * t;
+      if (Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t) < width / 2 + 0.6) return true;
     }
   }
   return false;

@@ -120,6 +120,34 @@ describe("Givat Shmuel interchange: from Kahnaman street onto Route 4", () => {
     // The end of the ramp overlaps the outer lane, so the car can move over without leaving the asphalt.
     expect(sideOfRoad(r.car)).toBeGreaterThan(-railOffset(3) - pieces.at(-1)!.w / 2);
   });
+  it("accelerates parallel to Route 4 south before tapering smoothly into its right lane", () => {
+    const pieces = chain("עלייה לכביש 4 דרום"), merge = pieces.at(-1)!;
+    expect(merge.merge).toBe(true);
+    expect(merge.pts.length).toBe(26);
+    const sides = merge.pts.map(([x, z]) => sideOfRoad({ x, z }));
+    for (const side of sides.slice(0, 16)) expect(Math.abs(side - sides[0]!)).toBeLessThan(0.15);
+    expect(sides.at(-1)).toBeCloseTo(-10, 0); // middle of the rightmost of three 3.6 m lanes
+    expect(merge.widths?.at(-1)).toBe(3.6);
+    for (let i = 16; i < sides.length; i++) {
+      expect(sides[i]!).toBeGreaterThan(sides[i - 1]! - 0.15);
+      expect(sides[i]! - sides[i - 1]!).toBeLessThan(1.4);
+    }
+    const result = drive(pieces);
+    expect(result.hits).toBe(0);
+    expect(result.top).toBe(0);
+    expect(result.step).toBe(0);
+    const target = highwayStage("city-south").checkpoints.at(-1)!;
+    expect(Math.hypot(target.x - result.car.x, target.z - result.car.z)).toBeLessThan(0.1);
+  });
+  it("keeps the highway guardrail open throughout the southbound merging area", () => {
+    const merge = chain("עלייה לכביש 4 דרום").at(-1)!;
+    for (const [x, z] of merge.pts.slice(0, 21)) {
+      // Move from the acceleration lane towards the highway's outside guardrail.
+      const f = store.loaded.get(6)!;
+      const near = along(f.pts, 1, 0).reduce((a, b) => Math.hypot(a.x-x, a.z-z) < Math.hypot(b.x-x, b.z-z) ? a : b);
+      expect(besideRamp(near.x - near.nx * railOffset(3), near.z - near.nz * railOffset(3), store.ramps)).toBe(true);
+    }
+  });
   it("leaves the guardrail open where each ramp joins the road", () => {
     for (const name of ["עלייה לכביש 4 צפון", "עלייה לכביש 4 דרום"]) {
       const end = chain(name).at(-1)!.pts.at(-1)!;
