@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
 import { ChunkStore } from "../game/chunkStore";
 import { along, besideRamp, railOffset } from "../game/highway";
+import { stationOf } from "../game/chunks";
 import { collideReal, LEVEL_GAP, nearestRoad, REAL_MAPS } from "../game/realMap";
 import { highwayStage, ROADS } from "../game/routes";
 import type { Ramp, RoadChunk } from "../game/chunks";
@@ -73,6 +74,25 @@ describe("Givat Shmuel interchange: from Kahnaman street onto Route 4", () => {
     expect(r.car.y).toBe(0);
     expect(sideOfRoad(r.car)).toBeGreaterThan(2);
     expect(sideOfRoad(r.car)).toBeLessThan(railOffset(3) + 2);
+  });
+  it("merges northbound into the right lane, not the middle one", () => {
+    const merge = chain("עלייה לכביש 4 צפון").at(-1)!, sides = merge.pts.map(([x, z]) => sideOfRoad({ x, z }));
+    expect(Math.abs(sides.at(-1)! - 10)).toBeLessThan(1); // middle of the rightmost of three 3.6 m lanes
+    for (let i = 1; i < sides.length; i++) expect(sides[i]!).toBeLessThanOrEqual(sides[i - 1]! + 0.15); // only ever eases inward
+  });
+  it("keeps the right lane clear for 300 m after the northbound merge", () => {
+    const end = chain("עלייה לכביש 4 צפון").at(-1)!.pts.at(-1)!;
+    const s0 = stationOf(road, { x: end[0], z: end[1] }).s;
+    let checked = 0;
+    for (const c of store.loaded.values()) for (const f of along(c.pts, 2, 0)) {
+      const s = stationOf(road, f).s;
+      if (s < s0 || s > s0 + 300) continue;
+      const car = { x: f.x + f.nx * 10, z: f.z + f.nz * 10, y: 0 };
+      expect(collideReal(car, store.segments)).toBe(false);
+      expect(car.y).toBe(0);
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(100);
   });
   it("leaves Kahnaman street for the ramp with no step in the road, in any part of the lane", () => {
     // Rounded through the fork the way a car turns, then driven 10 cm at a time on the centre line and to either side of it.
@@ -171,3 +191,5 @@ describe("Givat Shmuel interchange: from Kahnaman street onto Route 4", () => {
     expect(lifted).toBeLessThan(STEP);
   });
 });
+
+
