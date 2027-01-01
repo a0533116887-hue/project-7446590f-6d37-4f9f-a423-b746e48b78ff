@@ -1,6 +1,6 @@
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Environment, Lightformer, Sky } from "@react-three/drei";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import * as THREE from "three";
 import { createCar, kmh, selectGear, shiftManual, stepCar, type CarState, type Gear } from "./physics";
 import { attachKeyboard, getWheelSettings, readInput, rumble, type Device } from "./input";
@@ -19,11 +19,11 @@ import { Vehicle } from "./Car";
 import { TrafficLights } from "./TrafficLights";
 import { RealCity } from "./RealCity";
 import { collideReal, nearestRoad, REAL_MAPS } from "./realMap";
-import { ROAD_STARTS } from "./routes";
+import { ROAD_STARTS, ROADS } from "./routes";
 import { checkpointReached, highwayStage, realStage, selectRewindPoint, stageAt, STAGES, type DrivingStage, type RewindPoint, type RoadDirection } from "./routes";
-import { ChunkStore } from "./chunkStore";
+import { RoadNetwork } from "./roadNetwork";
 import { roadHalf } from "./chunks";
-import { Highway } from "./Highway";
+import { NetworkHighways } from "./Highway";
 
 export type CamMode = "chase" | "cockpit" | "hood";
 const CAMS: CamMode[] = ["chase", "cockpit", "hood"];
@@ -38,7 +38,7 @@ interface SimProps {
   stage: DrivingStage;
   checkpoint: React.MutableRefObject<number>;
   color: string;
-  store: ChunkStore | null;
+  store: RoadNetwork | null;
 }
 
 function Sim({ car, cam, onHud, sound, stage, checkpoint, color, store }: SimProps) {
@@ -73,17 +73,19 @@ function Sim({ car, cam, onHud, sound, stage, checkpoint, color, store }: SimPro
     if (!car.manual && pressed(2) && Math.abs(car.speed) < 1) selectGear(car, "D");
     prevButtons.current = buttons;
 
-    stepCar(car, input, dt);
-    const real = stage.map && stage.map !== "grid" ? REAL_MAPS[stage.map] : null;
+    const city = store?.cities.find((id) => nearestRoad(car, REAL_MAPS[id].segments).margin > -100);
+    const real = city ? REAL_MAPS[city] : !store && stage.map && stage.map !== "grid" ? REAL_MAPS[stage.map] : null;
     // A streamed road only knows the stretches loaded around the car.
     if (store && frame.current % 15 === 0) store.update(car);
+    const roadReady = !store || store.ready(car);
+    if (roadReady) stepCar(car, input, dt);
     const segments = store ? store.segments : real ? real.segments : null; // the store's list includes the city beside the road
     const impact = Math.abs(car.speed);
-    if (segments ? collideReal(car, segments) : collide(car)) {
+    if (roadReady && (segments ? collideReal(car, segments) : collide(car))) {
       car.speed *= -0.2;
       if (impact > 1) pulse.current = Math.max(pulse.current, bumpPulse("crash", impact));
     }
-    const bumps = store && !real ? NO_BUMPS : bumpsFor(stage.map ?? "grid");
+    const bumps = store ? city ? bumpsFor(city) : NO_BUMPS : bumpsFor(stage.map ?? "grid");
     const hit = bumpAt(car, bumps);
     if (hit !== lastBump.current) {
       lastBump.current = hit;
@@ -143,7 +145,8 @@ function Sim({ car, cam, onHud, sound, stage, checkpoint, color, store }: SimPro
       if (nav && real) nav.signalAhead = signalAhead(car, 60, real.signals);
       const under = segments ? nearestRoad(car, segments) : null;
       const limit = under?.limit ?? SPEED_LIMIT;
-      const street = store && under?.name === store.manifest.name ? `${store.manifest.name} · ק״מ ${(store.station / 1000).toFixed(1)}` : under?.name ?? "";
+      const onRoad = store?.stores.find((s) => s.manifest.name === under?.name);
+      const street = onRoad ? `${onRoad.manifest.name} · ק״מ ${(onRoad.station / 1000).toFixed(1)}` : under?.name ?? "";
       // The guide ring sits on the road at its checkpoint: on the bridge when the checkpoint is on one.
       r.ring = next && segments ? segments.reduce((top, s) => {
         const dx = s.bx - s.ax, dz = s.bz - s.az, t = Math.max(0, Math.min(1, ((next.x - s.ax) * dx + (next.z - s.az) * dz) / (dx * dx + dz * dz || 1)));
@@ -154,11 +157,11 @@ function Sim({ car, cam, onHud, sound, stage, checkpoint, color, store }: SimPro
         km: car.odometer / 1000, limit, steer: car.steerAngle, brakeHold: car.brakeHold, reverseAssist: car.reverseAssist,
         manual: car.manual, grind: car.grind > 0, stageName: stage.name, checkpoint: checkpoint.current, checkpointTotal: stage.checkpoints.length, checkpointLabel: next?.label ?? "",
         nav: {
-          nav, street, realMap: stage.map !== "grid" ? stage.map : undefined,
+          nav, street, realMap: city ?? (!store && stage.map !== "grid" ? stage.map : undefined),
           car: { x: car.x, z: car.z, heading: car.heading }, route: stage.checkpoints.slice(checkpoint.current), speed: kmh(car), limit,
           ...(store ? { roadLines: [
-            ...[...store.loaded.values()].map((c) => ({ pts: c.pts, w: roadHalf(store.manifest, store.manifest.chunks[c.id]?.lanes ?? 3) * 2 })),
-            ...store.ramps.map((p) => ({ pts: p.pts.map(([x, z]) => [x, z] as [number, number]), w: p.w })),
+            ...store.stores.flatMap((s) => [...s.loaded.values()].map((c) => ({ pts: c.pts, w: roadHalf(s.manifest, s.manifest.chunks[c.id]?.lanes ?? 3) * 2 }))),
+            ...store.allRamps().map((p) => ({ pts: p.pts.map(([x, z]) => [x, z] as [number, number]), w: p.w })),
           ] } : {}),
         },
       });
@@ -188,7 +191,9 @@ export default function Game() {
   // `startStreet` holds the chosen variant of the stage: a street in a city, a direction on a highway.
   const stage = useMemo(() => (baseStage.highway && startStreet ? highwayStage(startStreet as RoadDirection, baseStage.road?.id) : realId && startStreet ? realStage(realId, startStreet) : baseStage), [realId, startStreet, baseStage]);
   const roadStarts = ROAD_STARTS[baseStage.road?.id ?? "4"] ?? ROAD_STARTS["4"]!;
-  const store = useMemo(() => (stage.road ? new ChunkStore(stage.road, undefined, stage.map && stage.map !== "grid" ? REAL_MAPS[stage.map].segments : []) : null), [stage.road, stage.map]);
+  const store = useMemo(() => (stage.road || (stage.map && stage.map !== "grid") ? new RoadNetwork(Object.values(ROADS)) : null), [stage.road, stage.map]);
+  useEffect(() => () => store?.dispose(), [store]);
+  useSyncExternalStore(store?.subscribe ?? (() => () => {}), store?.getVersion ?? (() => 0), store?.getVersion ?? (() => 0));
   const car = useMemo(() => { const c = createCar(); Object.assign(c, STAGES[0]!.start); return c; }, []);
   // Dev-only handle so browser checks can place the car; never present in the published app.
   useEffect(() => { if (import.meta.env.DEV) Object.assign(window, { __car: car, __road: store }); }, [car, store]);
@@ -275,12 +280,13 @@ export default function Game() {
           <Lightformer intensity={2} position={[0, 5, 0]} scale={[10, 10, 1]} />
           <Lightformer intensity={1} color="#bcd" position={[-5, 1, -1]} rotation-y={Math.PI / 2} scale={[20, 1, 1]} />
         </Environment>
-        {stage.map && stage.map !== "grid" ? <RealCity key={stage.map} id={stage.map} /> : !store && <><City /><TrafficLights /></>}
-        {store && <Highway store={store} beside={!!stage.map && stage.map !== "grid"} />}
-        {(!store || (stage.map && stage.map !== "grid")) && <Bumps key={`bumps-${stage.map ?? "grid"}`} list={bumpsFor(stage.map ?? "grid")} />}
+        {store ? store.cities.map((id) => <RealCity key={id} id={id} />) : <><City /><TrafficLights /></>}
+        {store && <NetworkHighways network={store} />}
+        {store ? store.cities.map((id) => <Bumps key={id} list={bumpsFor(id)} />) : <Bumps list={bumpsFor("grid")} />}
         <Sim car={car} cam={cam} onHud={onHud} sound={sound} stage={stage} checkpoint={checkpoint} color={spec.color} store={store} />
       </Canvas>
       {started && hud && <Hud h={hud} onRewind={rewind} onMenu={returnToMenu} onPrevious={previousStage} onNext={nextStage} />}
+      {started && store && !store.ready(car) && <div role="status" className="absolute left-1/2 top-20 -translate-x-1/2 rounded-xl bg-card px-5 py-3 text-card-foreground shadow-lg">טוען את הכביש הקרוב… הרכב ממתין עד שהתוואי זמין</div>}
       {!started && (
         <div className="absolute inset-0 flex items-center justify-center bg-foreground/50 p-4 backdrop-blur-sm">
           <div className="max-h-[95vh] max-w-2xl overflow-y-auto rounded-2xl bg-card p-7 text-card-foreground shadow-2xl">

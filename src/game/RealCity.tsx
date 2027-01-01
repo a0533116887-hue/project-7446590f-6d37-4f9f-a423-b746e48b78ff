@@ -77,6 +77,10 @@ function CenterLines({ segments }: { segments: Segment[] }) {
 
 export function RealCity({ id }: { id: RealMapId }) {
   const { segments, buildings: realBuildings, signals } = REAL_MAPS[id];
+  const mid = useMemo(() => {
+    const xs = segments.flatMap((s) => [s.ax, s.bx]), zs = segments.flatMap((s) => [s.az, s.bz]);
+    return [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...zs) + Math.max(...zs)) / 2];
+  }, [segments]);
   const buildings = useMemo(() => COLORS.map((_, c) => {
     const geos = realBuildings.filter((_, i) => i % COLORS.length === c).map((b) => {
       const shape = new THREE.Shape(b.pts.map(([x, z]) => new THREE.Vector2(x, -z)));
@@ -89,8 +93,8 @@ export function RealCity({ id }: { id: RealMapId }) {
   const textures = useMemo(() => COLORS.map(facade), []);
   return (
     <group>
-      <mesh rotation-x={-Math.PI / 2} position-y={-0.02} receiveShadow>
-        <planeGeometry args={[3000, 3000]} />
+      <mesh rotation-x={-Math.PI / 2} position={[mid[0] ?? 0, -0.08, mid[1] ?? 0]} receiveShadow>
+        <planeGeometry args={[4000, 4000]} />
         <meshStandardMaterial color="#b9b6ac" roughness={1} />
       </mesh>
       <Ribbons segments={segments} extra={6} color="#c9c6bd" y={0.0} />

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } fro
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { ChunkStore } from "./chunkStore";
+import { junctionPieces, type RoadNetwork } from "./roadNetwork";
 import { halfWidth, undividedHalf, type Ramp, type RoadChunk } from "./chunks";
 import { along, besideRamp, frames, laneMarkings, LAMP_SPACING, POST_SPACING, railOffset, rampWidth, undividedMarkings, WALL_HALF, type Frame } from "./highway";
 
@@ -200,17 +201,28 @@ function Ramps({ ramps, piers }: { ramps: Ramp[]; piers: [number, number, number
 }
 
 /** `beside` is set when a city map is drawn too: its own ground then covers the city, and this one lies under it. */
-export function Highway({ store, beside = false }: { store: ChunkStore; beside?: boolean }) {
+export function Highway({ store, beside = false, ground = true, network = false }: { store: ChunkStore; beside?: boolean; ground?: boolean; network?: boolean }) {
   useSyncExternalStore(store.subscribe, store.getVersion, store.getVersion);
   const mid = store.manifest.axis[Math.floor(store.manifest.axis.length / 2)] ?? [0, 0];
   return (
     <group>
-      <mesh rotation-x={-Math.PI / 2} position={[mid[0], beside ? -0.3 : -0.02, mid[1]]} receiveShadow>
+      {ground && <mesh rotation-x={-Math.PI / 2} position={[mid[0], beside ? -0.3 : -0.02, mid[1]]} receiveShadow>
         <planeGeometry args={[40000, 40000]} />
         <meshStandardMaterial color="#b3ab8a" roughness={1} />
-      </mesh>
-      {[...store.loaded.values()].map((c) => <ChunkMesh key={c.id} chunk={c} lanes={store.manifest.chunks[c.id]?.lanes ?? 3} undivided={store.manifest.undivided ?? false} />)}
+      </mesh>}
+      {[...store.loaded.values()].flatMap((c) => (network ? junctionPieces(c, store.manifest.id) : [c]).map((p, i) => <ChunkMesh key={`${c.id}-${i}`} chunk={p} lanes={store.manifest.chunks[c.id]?.lanes ?? 3} undivided={store.manifest.undivided ?? false} />))}
       <Ramps ramps={store.ramps} piers={store.piers} />
     </group>
   );
+}
+
+export function NetworkHighways({ network }: { network: RoadNetwork }) {
+  useSyncExternalStore(network.subscribe, network.getVersion, network.getVersion);
+  return <group>
+    <mesh rotation-x={-Math.PI / 2} position-y={-0.3} receiveShadow>
+      <planeGeometry args={[60000, 60000]} /><meshStandardMaterial color="#b3ab8a" roughness={1} />
+    </mesh>
+    {network.stores.map((s) => <Highway key={s.manifest.id} store={s} ground={false} network />)}
+    <Ramps ramps={network.ramps} piers={[]} />
+  </group>;
 }

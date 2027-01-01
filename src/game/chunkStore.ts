@@ -21,14 +21,23 @@ export class ChunkStore {
   version = 0;
   station = 0;
   private pending = new Set<number>();
+  private generation = 0;
   private listeners = new Set<() => void>();
 
-  constructor(readonly manifest: RoadManifest, private fetcher: ChunkFetcher = fetchChunk, private base: Segment[] = []) {
+  constructor(readonly manifest: RoadManifest, private fetcher: ChunkFetcher = fetchChunk, private base: Segment[] = [], private pieces: (c: RoadChunk) => RoadChunk[] = (c) => [c]) {
     this.segments = base;
   }
 
   subscribe = (fn: () => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; };
   getVersion = () => this.version;
+
+  clear() {
+    this.generation++;
+    this.pending.clear();
+    if (!this.loaded.size) return;
+    this.loaded.clear();
+    this.changed();
+  }
 
   /** Call a few times a second with the car: requests what is ahead, drops what is far behind. */
   update(car: RoadPoint & { heading: number }) {
@@ -37,10 +46,11 @@ export class ChunkStore {
     for (const id of neededChunks(m, this.station, travelSign(m, car))) {
       if (this.loaded.has(id) || this.pending.has(id)) continue;
       this.pending.add(id);
+      const generation = this.generation;
       this.fetcher(m.id, id)
-        .then((chunk) => { this.loaded.set(id, chunk); this.changed(); })
+        .then((chunk) => { if (generation === this.generation) { this.loaded.set(id, chunk); this.changed(); } })
         .catch(() => { /* retried on a later update */ })
-        .finally(() => this.pending.delete(id));
+        .finally(() => { if (generation === this.generation) this.pending.delete(id); });
     }
     const stale = staleChunks(m, [...this.loaded.keys()], this.station);
     if (stale.length) { for (const id of stale) this.loaded.delete(id); this.changed(); }
@@ -55,7 +65,7 @@ export class ChunkStore {
     this.piers = [...new Map(chunks.flatMap((c) => c.piers ?? []).map((p) => [p.join(), p])).values()];
     this.segments = [
       ...this.base,
-      ...chunks.flatMap((c) => carriagewaySegments(c, m.chunks[c.id]?.lanes ?? 3, m.name, m.chunks[c.id]?.limit, m.undivided)),
+      ...chunks.flatMap((c) => this.pieces(c).flatMap((p) => carriagewaySegments(p, m.chunks[c.id]?.lanes ?? 3, m.name, m.chunks[c.id]?.limit, m.undivided))),
       ...this.ramps.flatMap(rampSegments),
     ];
     this.version++;
