@@ -12,6 +12,7 @@ ROAD, NAME, SRC = sys.argv[1], sys.argv[2], sys.argv[3]
 LAT0, LON0 = float(os.environ.get("LAT0", "32.0835")), float(os.environ.get("LON0", "34.8385"))
 R = 111320.0
 CHUNK, STEP, OFFSET = 1000.0, 20.0, 9.5  # chunk length, point spacing, carriageway centre -> median
+DEFAULT_LANES = int(os.environ.get("DEFAULT_LANES", "3"))  # lanes per direction when the map has no lanes tag
 
 def xz(p): return ((p["lon"] - LON0) * R * math.cos(math.radians(LAT0)), -(p["lat"] - LAT0) * R)
 
@@ -36,7 +37,7 @@ for w in one_way:
 
 line, tags = [], []  # tags[i] = (lanes, limit) of the way that point i belongs to
 for w in best:
-    t = (int(w["tags"].get("lanes", 3)), int(w["tags"].get("maxspeed", 90)))
+    t = (int(w["tags"].get("lanes", DEFAULT_LANES)), int(w["tags"].get("maxspeed", 90)))
     for p in w["geometry"][(1 if line else 0):]:
         line.append(xz(p)); tags.append(t)
 
