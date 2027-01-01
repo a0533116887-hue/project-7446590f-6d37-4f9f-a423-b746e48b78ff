@@ -186,7 +186,8 @@ export default function Game() {
   const baseStage = stageAt(stageIndex);
   const realId = !baseStage.highway && baseStage.map && baseStage.map !== "grid" ? baseStage.map : null;
   // `startStreet` holds the chosen variant of the stage: a street in a city, a direction on a highway.
-  const stage = useMemo(() => (baseStage.highway && startStreet ? highwayStage(startStreet as RoadDirection) : realId && startStreet ? realStage(realId, startStreet) : baseStage), [realId, startStreet, baseStage]);
+  const stage = useMemo(() => (baseStage.highway && startStreet ? highwayStage(startStreet as RoadDirection, baseStage.road?.id) : realId && startStreet ? realStage(realId, startStreet) : baseStage), [realId, startStreet, baseStage]);
+  const roadStarts = ROAD_STARTS[baseStage.road?.id ?? "4"] ?? ROAD_STARTS["4"]!;
   const store = useMemo(() => (stage.road ? new ChunkStore(stage.road, undefined, stage.map && stage.map !== "grid" ? REAL_MAPS[stage.map].segments : []) : null), [stage.road, stage.map]);
   const car = useMemo(() => { const c = createCar(); Object.assign(c, STAGES[0]!.start); return c; }, []);
   // Dev-only handle so browser checks can place the car; never present in the published app.
@@ -216,7 +217,7 @@ export default function Game() {
 
   const resetStage = useCallback((index: number, drive: boolean, street: string | null = null) => {
     const base = stageAt(index);
-    const nextStage = street && base.highway ? highwayStage(street as RoadDirection) : street && base.map && base.map !== "grid" ? realStage(base.map, street) : base;
+    const nextStage = street && base.highway ? highwayStage(street as RoadDirection, base.road?.id) : street && base.map && base.map !== "grid" ? realStage(base.map, street) : base;
     setStartStreet(street);
     Object.assign(car, createCar(), nextStage.start, { tune: car.tune });
     if (drive) car.gear = "D";
@@ -306,10 +307,10 @@ export default function Game() {
                   נקודת התחלה וכיוון
                   <select
                     className="mt-1 w-full rounded-lg bg-background px-3 py-2 text-sm font-normal shadow-sm"
-                    value={startStreet ?? "north"}
+                    value={startStreet ?? roadStarts[0]!.id}
                     onChange={(e) => resetStage(stageIndex, false, e.target.value)}
                   >
-                    {ROAD_STARTS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+                    {roadStarts.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
                   </select>
                 </label>
               )}
