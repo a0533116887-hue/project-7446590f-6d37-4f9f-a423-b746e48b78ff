@@ -2,8 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } fro
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { ChunkStore } from "./chunkStore";
-import { halfWidth, type Ramp, type RoadChunk } from "./chunks";
-import { along, besideRamp, frames, laneMarkings, LAMP_SPACING, POST_SPACING, railOffset, rampWidth, WALL_HALF, type Frame } from "./highway";
+import { halfWidth, undividedHalf, type Ramp, type RoadChunk } from "./chunks";
+import { along, besideRamp, frames, laneMarkings, LAMP_SPACING, POST_SPACING, railOffset, rampWidth, undividedMarkings, WALL_HALF, type Frame } from "./highway";
 
 const WHITE = new THREE.Color("#e9e9e4"), YELLOW = new THREE.Color("#e2b21c"), CONCRETE = new THREE.Color("#b9b6ae"), STEEL = new THREE.Color("#9aa0a6");
 const LINE = 0.15; // painted line width
@@ -43,9 +43,10 @@ class Builder {
 
 const mix = (a: Frame, b: Frame, t: number): Frame => ({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t, nx: a.nx + (b.nx - a.nx) * t, nz: a.nz + (b.nz - a.nz) * t });
 
-function markings(line: Frame[], lanes: number, ramps: Ramp[]) {
+function markings(line: Frame[], lanes: number, ramps: Ramp[], undivided = false) {
   const b = new Builder(), y = 0.035;
-  for (const side of [1, -1]) for (const m of laneMarkings(lanes)) {
+  const list = undivided ? undividedMarkings().map((m) => ({ m, side: 1 as const })) : [1, -1].flatMap((side) => laneMarkings(lanes).map((m) => ({ m, side })));
+  for (const { m, side } of list) {
     const strip: Profile = [[(m.offset - LINE / 2) * side, y], [(m.offset + LINE / 2) * side, y]];
     if (m.kind === "solid") {
       line.slice(1).forEach((to, i) => {
@@ -66,8 +67,9 @@ function markings(line: Frame[], lanes: number, ramps: Ramp[]) {
 const rail = (r: number): Profile => [[r - 0.04, 0.45], [r - 0.04, 0.78], [r + 0.04, 0.78], [r + 0.04, 0.45]];
 
 /** The median wall and both guardrails; a guardrail is left open where a ramp joins or leaves the road. */
-function barriers(chunk: RoadChunk, lanes: number) {
+function barriers(chunk: RoadChunk, lanes: number, undivided = false) {
   const b = new Builder(), r = railOffset(lanes), ramps = chunk.ramps ?? [];
+  if (undivided) return b.build(); // a two-way road has no median wall and no guardrails
   b.sweep(frames(chunk.pts), WALL, CONCRETE);
   const fine: Frame[] = [...along(chunk.pts, POST_SPACING, 0), ...frames(chunk.pts).slice(-1)];
   for (const side of [1, -1]) {
@@ -157,16 +159,17 @@ function ribbon(line: Frame[], half: number, y: number) {
 }
 
 /** One loaded stretch; its geometry is freed by three when the chunk is released and this unmounts. */
-function ChunkMesh({ chunk, lanes }: { chunk: RoadChunk; lanes: number }) {
+function ChunkMesh({ chunk, lanes, undivided = false }: { chunk: RoadChunk; lanes: number; undivided?: boolean }) {
   const g = useMemo(() => {
     const line = frames(chunk.pts), r = railOffset(lanes), ramps = chunk.ramps ?? [];
     return {
-      asphalt: ribbon(line, halfWidth(lanes), 0.02), lines: markings(line, lanes, ramps), barriers: barriers(chunk, lanes),
-      lamps: along(chunk.pts, LAMP_SPACING),
-      posts: along(chunk.pts, POST_SPACING).flatMap((p) => [1, -1].map((s) => ({ x: p.x + p.nx * r * s, z: p.z + p.nz * r * s, heading: p.heading })))
+      asphalt: ribbon(line, undivided ? undividedHalf : halfWidth(lanes), 0.02), lines: markings(line, lanes, ramps, undivided), barriers: barriers(chunk, lanes, undivided),
+      // A two-way road has no median for lamps, and no guardrail to carry posts.
+      lamps: undivided ? [] : along(chunk.pts, LAMP_SPACING),
+      posts: undivided ? [] : along(chunk.pts, POST_SPACING).flatMap((p) => [1, -1].map((s) => ({ x: p.x + p.nx * r * s, z: p.z + p.nz * r * s, heading: p.heading })))
         .filter((p) => !besideRamp(p.x, p.z, ramps)),
     };
-  }, [chunk, lanes]);
+  }, [chunk, lanes, undivided]);
   return (
     <group>
       <mesh geometry={g.asphalt} receiveShadow><meshStandardMaterial color="#3a3c3e" roughness={0.9} side={THREE.DoubleSide} /></mesh>
@@ -206,7 +209,7 @@ export function Highway({ store, beside = false }: { store: ChunkStore; beside?:
         <planeGeometry args={[40000, 40000]} />
         <meshStandardMaterial color="#b3ab8a" roughness={1} />
       </mesh>
-      {[...store.loaded.values()].map((c) => <ChunkMesh key={c.id} chunk={c} lanes={store.manifest.chunks[c.id]?.lanes ?? 3} />)}
+      {[...store.loaded.values()].map((c) => <ChunkMesh key={c.id} chunk={c} lanes={store.manifest.chunks[c.id]?.lanes ?? 3} undivided={store.manifest.undivided ?? false} />)}
       <Ramps ramps={store.ramps} piers={store.piers} />
     </group>
   );
