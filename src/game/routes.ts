@@ -1,6 +1,7 @@
 import { REAL_MAPS, streetRoute, type RealMapId } from "./realMap";
 import { laneOffset, placeOnRoad, type RoadManifest } from "./chunks";
 import road4 from "./data/road-4.json";
+import road471 from "./data/road-471.json";
 
 export interface RoadPoint { x: number; z: number }
 export interface RouteCheckpoint extends RoadPoint { label: string }
@@ -51,7 +52,7 @@ export const STAGES: DrivingStage[] = [
 ];
 
 const CITY_NAMES: Record<RealMapId, string> = { elad: "אלעד", "bnei-brak": "בני ברק" };
-export const ROADS = { "4": road4 as unknown as RoadManifest };
+export const ROADS: { "4": RoadManifest; "471": RoadManifest } = { "4": road4 as unknown as RoadManifest, "471": road471 as unknown as RoadManifest };
 /** The city whose streets lead onto each streamed road, and the street its ramps begin at. */
 const ROAD_CITY = { id: "bnei-brak", street: "הרב כהנמן" } as const;
 
@@ -69,24 +70,31 @@ export function realStage(id: RealMapId, street = REAL_MAPS[id].streets[0]!): Dr
 }
 
 /** Where a highway drive begins: on the road itself, or on the city street that leads to its ramps. */
-export type RoadDirection = "north" | "south" | "city-north" | "city-south";
-export const ROAD_STARTS: { id: RoadDirection; label: string }[] = [
-  { id: "north", label: "על הכביש, צפונה" },
-  { id: "south", label: "על הכביש, דרומה" },
-  { id: "city-north", label: `מרחוב ${ROAD_CITY.street} – עלייה צפונה` },
-  { id: "city-south", label: `מרחוב ${ROAD_CITY.street} – עלייה דרומה` },
-];
+export type RoadDirection = "north" | "south" | "city-north" | "city-south" | "east" | "west";
+export const ROAD_STARTS: Record<string, { id: RoadDirection; label: string }[]> = {
+  "4": [
+    { id: "north", label: "על הכביש, צפונה" },
+    { id: "south", label: "על הכביש, דרומה" },
+    { id: "city-north", label: `מרחוב ${ROAD_CITY.street} – עלייה צפונה` },
+    { id: "city-south", label: `מרחוב ${ROAD_CITY.street} – עלייה דרומה` },
+  ],
+  "471": [
+    { id: "east", label: "על הכביש, מזרחה" },
+    { id: "west", label: "על הכביש, מערבה" },
+  ],
+};
 
-/** Route 4 from one end to the other, or from the city street up the ramp onto it; the road's data runs south to north. */
-export function highwayStage(direction: RoadDirection = "north"): DrivingStage {
-  const road = ROADS["4"];
-  const north = direction.endsWith("north"), side = north ? "צפון" : "דרום";
-  const base = { name: `${road.name} – מחלף גבעת שמואל`, road, map: ROAD_CITY.id, highway: true };
-  const access = direction.startsWith("city") ? road.access?.[north ? "north" : "south"] : undefined;
+/** A streamed road from one end to the other, or from the city street up the ramp onto it. Route 4's data runs south to north, Route 471's west to east. */
+export function highwayStage(direction: RoadDirection = "north", roadId = "4"): DrivingStage {
+  const road = (ROADS as Record<string, RoadManifest>)[roadId] ?? ROADS["4"], city = roadId === "4";
+  const north = direction === "north" || direction === "city-north" || direction === "east";
+  const side = city ? (north ? "צפון" : "דרום") : north ? "מזרח" : "מערב";
+  const base = { name: city ? `${road.name} – מחלף גבעת שמואל` : road.name, road, ...(city ? { map: ROAD_CITY.id } : {}), highway: true };
+  const access = city && direction.startsWith("city") ? road.access?.[north ? "north" : "south"] : undefined;
   const first = access?.[0];
   if (!access || !first) return {
     ...base,
-    description: `נסיעה ${north ? "צפונה" : "דרומה"} בכביש 4 לאורך ${Math.round(road.length / 1000)} ק״מ. הכביש נטען במקטעים סביב הרכב.`,
+    description: `נסיעה ${city ? (north ? "צפונה" : "דרומה") : north ? "מזרחה" : "מערבה"} ב${road.name} לאורך ${Math.round(road.length / 1000)} ק״מ. הכביש נטען במקטעים סביב הרכב.`,
     start: placeOnRoad(road, north ? 60 : road.length - 60, laneOffset(1), north ? 1 : -1),
     checkpoints: [],
   };
@@ -105,7 +113,7 @@ export function highwayStage(direction: RoadDirection = "north"): DrivingStage {
     ],
   };
 }
-STAGES.unshift(realStage("bnei-brak"), highwayStage());
+STAGES.unshift(realStage("bnei-brak"), highwayStage(), highwayStage("east", "471"));
 STAGES.push(realStage("elad"));
 
 export function stageAt(index: number): DrivingStage {

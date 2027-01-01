@@ -16,13 +16,18 @@ CHUNK, STEP, OFFSET = 1000.0, 20.0, 9.5  # chunk length, point spacing, carriage
 def xz(p): return ((p["lon"] - LON0) * R * math.cos(math.radians(LAT0)), -(p["lat"] - LAT0) * R)
 
 ways = [w for w in json.load(open(SRC))["elements"] if w["type"] == "way"]
-north = [w for w in ways if w["geometry"][-1]["lat"] > w["geometry"][0]["lat"]]
+main = [w for w in ways if not w["tags"].get("highway", "").endswith("_link")]
 key = lambda p: (round(p["lat"], 7), round(p["lon"], 7))
-by_start = {key(w["geometry"][0]): w for w in north}
-ends = {key(w["geometry"][-1]) for w in north}
-# Longest chain of northbound ways joined end to start.
+lats = [p["lat"] for w in main for p in w["geometry"]]
+lons = [p["lon"] for w in main for p in w["geometry"]]
+# The road runs mostly north-south or mostly east-west: follow the axis it spans further.
+axis_key = "lat" if max(lats) - min(lats) > max(lons) - min(lons) else "lon"
+one_way = [w for w in main if w["geometry"][-1][axis_key] > w["geometry"][0][axis_key]]
+by_start = {key(w["geometry"][0]): w for w in one_way}
+ends = {key(w["geometry"][-1]) for w in one_way}
+# Longest chain of carriageway ways joined end to start.
 best = []
-for w in north:
+for w in one_way:
     if key(w["geometry"][0]) in ends: continue
     chain, seen = [], set()
     while w and w["id"] not in seen:
