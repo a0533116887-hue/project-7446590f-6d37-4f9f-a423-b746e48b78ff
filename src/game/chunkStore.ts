@@ -55,7 +55,7 @@ export class ChunkStore {
     this.piers = [...new Map(chunks.flatMap((c) => c.piers ?? []).map((p) => [p.join(), p])).values()];
     this.segments = [
       ...this.base,
-      ...chunks.flatMap((c) => carriagewaySegments(c, m.chunks[c.id]?.lanes ?? 3, m.name, m.chunks[c.id]?.limit)),
+      ...chunks.flatMap((c) => carriagewaySegments(c, m.chunks[c.id]?.lanes ?? 3, m.name, m.chunks[c.id]?.limit, m.undivided)),
       ...this.ramps.flatMap(rampSegments),
     ];
     this.version++;

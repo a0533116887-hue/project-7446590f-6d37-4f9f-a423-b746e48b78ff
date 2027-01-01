@@ -10,6 +10,8 @@ export interface RoadManifest {
   chunks: { length: number; lanes: number; limit: number }[];
   /** The drive from the city street beside the road onto each carriageway, as points along the ramps. */
   access?: Partial<Record<"north" | "south", [number, number][]>>;
+  /** A two-way single carriageway: one lane each way with no median wall; `axis` is its centre line. */
+  undivided?: boolean;
 }
 /** A point of a ramp or bridge; the height is left out at ground level. */
 export type RampPoint = [x: number, z: number, y?: number];
@@ -41,6 +43,14 @@ export const LANE = 3.6, SHOULDER = 2.5, MEDIAN = 1;
 export const halfWidth = (lanes: number) => lanes * LANE + SHOULDER + MEDIAN;
 /** Distance from the median to the middle of lane `lane` (0 = fast lane, next to the median). */
 export const laneOffset = (lane: number) => MEDIAN + (lane + 0.5) * LANE;
+/** Narrow shoulder of a two-way road, outside each lane. */
+export const UNDIVIDED_SHOULDER = 1.2;
+/** Half the full width of a two-way road: one lane each way and the shoulder. */
+export const undividedHalf = LANE + UNDIVIDED_SHOULDER;
+/** Distance from the road's axis to the middle of the right-hand lane of a manifest's road. */
+export const laneCentre = (m: RoadManifest) => (m.undivided ? LANE / 2 : laneOffset(1));
+/** Half the full width of the road drawn for a chunk of that manifest. */
+export const roadHalf = (m: RoadManifest, lanes: number) => (m.undivided ? undividedHalf : halfWidth(lanes));
 
 /** Distance along the road (metres from its first point) of the spot nearest to p, and the road's direction there. */
 export function stationOf(m: RoadManifest, p: RoadPoint) {

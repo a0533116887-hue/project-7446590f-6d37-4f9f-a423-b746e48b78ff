@@ -1,5 +1,5 @@
 // Cross-section of a divided highway: where lane lines, the concrete wall, guardrails and lamp posts go. Pure rules only.
-import { halfWidth, LANE, MEDIAN, type Ramp, type RampPoint, type RoadChunk } from "./chunks";
+import { halfWidth, LANE, MEDIAN, undividedHalf, type Ramp, type RampPoint, type RoadChunk } from "./chunks";
 import type { Segment } from "./realMap";
 
 export const WALL_HALF = 0.3; // half the base width of the New Jersey wall on the median
@@ -16,6 +16,11 @@ export function laneMarkings(lanes: number): { offset: number; kind: LineKind }[
   for (let k = 1; k < lanes; k++) out.push({ offset: MEDIAN + k * LANE, kind: "dashed" });
   out.push({ offset: MEDIAN + lanes * LANE, kind: "solid" });
   return out;
+}
+
+/** Painted lines of a two-way road, as distances from its centre line: dashed centre line and solid white edges. */
+export function undividedMarkings(): { offset: number; kind: LineKind }[] {
+  return [{ offset: 0, kind: "dashed" }, { offset: LANE, kind: "solid" }, { offset: -LANE, kind: "solid" }];
 }
 
 /** The strip the car's centre may occupy on one carriageway: its body stops at the wall and at the guardrail. */
@@ -35,8 +40,17 @@ export function frames(pts: RampPoint[]): (Frame & { y: number })[] {
 }
 
 /** Collision strips of a chunk: one per direction, so the wall between them cannot be crossed. */
-export function carriagewaySegments(chunk: RoadChunk, lanes: number, name: string, limit?: number): Segment[] {
-  const { centre, half } = carriageway(lanes), f = frames(chunk.pts);
+export function carriagewaySegments(chunk: RoadChunk, lanes: number, name: string, limit?: number, undivided = false): Segment[] {
+  const f = frames(chunk.pts);
+  if (undivided) {
+    // One strip across the whole road: the two directions share it and may cross the centre line.
+    const half = undividedHalf - CAR_HALF;
+    return f.slice(1).map((b, i) => {
+      const a = f[i]!;
+      return { ax: a.x, az: a.z, bx: b.x, bz: b.z, half, name, ...(limit ? { limit } : {}) };
+    });
+  }
+  const { centre, half } = carriageway(lanes);
   return [1, -1].flatMap((side) => f.slice(1).map((b, i) => {
     const a = f[i]!, o = centre * side;
     return { ax: a.x + a.nx * o, az: a.z + a.nz * o, bx: b.x + b.nx * o, bz: b.z + b.nz * o, half, name, ...(limit ? { limit } : {}) };

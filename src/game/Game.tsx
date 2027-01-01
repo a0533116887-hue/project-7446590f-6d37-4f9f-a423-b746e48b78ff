@@ -22,7 +22,7 @@ import { collideReal, nearestRoad, REAL_MAPS } from "./realMap";
 import { ROAD_STARTS } from "./routes";
 import { checkpointReached, highwayStage, realStage, selectRewindPoint, stageAt, STAGES, type DrivingStage, type RewindPoint, type RoadDirection } from "./routes";
 import { ChunkStore } from "./chunkStore";
-import { halfWidth } from "./chunks";
+import { roadHalf } from "./chunks";
 import { Highway } from "./Highway";
 
 export type CamMode = "chase" | "cockpit" | "hood";
@@ -157,7 +157,7 @@ function Sim({ car, cam, onHud, sound, stage, checkpoint, color, store }: SimPro
           nav, street, realMap: stage.map !== "grid" ? stage.map : undefined,
           car: { x: car.x, z: car.z, heading: car.heading }, route: stage.checkpoints.slice(checkpoint.current), speed: kmh(car), limit,
           ...(store ? { roadLines: [
-            ...[...store.loaded.values()].map((c) => ({ pts: c.pts, w: halfWidth(store.manifest.chunks[c.id]?.lanes ?? 3) * 2 })),
+            ...[...store.loaded.values()].map((c) => ({ pts: c.pts, w: roadHalf(store.manifest, store.manifest.chunks[c.id]?.lanes ?? 3) * 2 })),
             ...store.ramps.map((p) => ({ pts: p.pts.map(([x, z]) => [x, z] as [number, number]), w: p.w })),
           ] } : {}),
         },

@@ -1,8 +1,9 @@
 import { REAL_MAPS, streetRoute, type RealMapId } from "./realMap";
-import { laneOffset, placeOnRoad, type RoadManifest } from "./chunks";
+import { laneCentre, placeOnRoad, type RoadManifest } from "./chunks";
 import road4 from "./data/road-4.json";
 import road471 from "./data/road-471.json";
 import road444 from "./data/road-444.json";
+import road4711 from "./data/road-4711.json";
 
 export interface RoadPoint { x: number; z: number }
 export interface RouteCheckpoint extends RoadPoint { label: string }
@@ -53,10 +54,11 @@ export const STAGES: DrivingStage[] = [
 ];
 
 const CITY_NAMES: Record<RealMapId, string> = { elad: "אלעד", "bnei-brak": "בני ברק" };
-export const ROADS: { "4": RoadManifest; "471": RoadManifest; "444": RoadManifest } = {
+export const ROADS: { "4": RoadManifest; "471": RoadManifest; "444": RoadManifest; "4711": RoadManifest } = {
   "4": road4 as unknown as RoadManifest,
   "471": road471 as unknown as RoadManifest,
   "444": road444 as unknown as RoadManifest,
+  "4711": road4711 as unknown as RoadManifest,
 };
 /** The city whose streets lead onto each streamed road, and the street its ramps begin at. */
 const ROAD_CITY = { id: "bnei-brak", street: "הרב כהנמן" } as const;
@@ -91,6 +93,10 @@ export const ROAD_STARTS: Record<string, { id: RoadDirection; label: string }[]>
     { id: "north", label: "על הכביש, צפונה" },
     { id: "south", label: "על הכביש, דרומה" },
   ],
+  "4711": [
+    { id: "east", label: "מכביש 444, לאלעד" },
+    { id: "west", label: "מאלעד, לכביש 444" },
+  ],
 };
 
 /** A streamed road from one end to the other, or from the city street up the ramp onto it. Routes 4 and 444 run south to north, Route 471 runs west to east. */
@@ -104,7 +110,7 @@ export function highwayStage(direction: RoadDirection = "north", roadId = "4"): 
   if (!access || !first) return {
     ...base,
     description: `נסיעה ${city ? (north ? "צפונה" : "דרומה") : north ? "מזרחה" : "מערבה"} ב${road.name} לאורך ${Math.round(road.length / 1000)} ק״מ. הכביש נטען במקטעים סביב הרכב.`,
-    start: placeOnRoad(road, north ? 60 : road.length - 60, laneOffset(1), north ? 1 : -1),
+    start: placeOnRoad(road, north ? 60 : road.length - 60, laneCentre(road), north ? 1 : -1),
     checkpoints: [],
   };
   // The carriageway of the street that ends where the ramps begin.
@@ -122,7 +128,7 @@ export function highwayStage(direction: RoadDirection = "north", roadId = "4"): 
     ],
   };
 }
-STAGES.unshift(realStage("bnei-brak"), highwayStage(), highwayStage("east", "471"), highwayStage("north", "444"));
+STAGES.unshift(realStage("bnei-brak"), highwayStage(), highwayStage("east", "471"), highwayStage("north", "444"), highwayStage("east", "4711"));
 STAGES.push(realStage("elad"));
 
 export function stageAt(index: number): DrivingStage {
